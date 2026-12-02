@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 here=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
-root=$(CDPATH='' cd -- "$here/.." && pwd)
+root=$(CDPATH='' cd -- "$here/vendor/neorv32" && pwd)
 build=$(mktemp -d)
 trap 'rm -r -- "$build"' EXIT
 # The GHDL library index accepts ASCII paths. Analyze local copies so the

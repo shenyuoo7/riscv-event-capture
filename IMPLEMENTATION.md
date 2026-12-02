@@ -22,6 +22,6 @@ nonempty queue when enabled.
 
 Software should read the level before popping because timestamp zero is valid.
 Reads use 32-bit aligned MMIO access. The GHDL test runs with
-`sh portfolio/run.sh` from the clone. It checks the actual CFS interface,
+`sh run.sh` from the clone. It checks the actual CFS interface,
 with a testbench standing in for the processor. Processor execution,
 firmware, asynchronous pin synchronization and synthesis need separate tests.
