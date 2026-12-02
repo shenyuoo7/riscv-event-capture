@@ -1,0 +1,112 @@
+<<<
+:sectnums:
+==== Serial Data Interface Controller (SDI)
+
+[cols="<3,<3,<4"]
+[grid="none"]
+|=======================
+| Hardware source files:  | neorv32_sdi.vhd     |
+| Software driver files:  | neorv32_sdi.c       | link:https://stnolting.github.io/neorv32/sw/neorv32__sdi_8c.html[Online software reference (Doxygen)]
+|                         | neorv32_sdi.h       | link:https://stnolting.github.io/neorv32/sw/neorv32__sdi_8h.html[Online software reference (Doxygen)]
+| Top entity ports:       | `sdi_clk_i`         | 1-bit serial clock input
+|                         | `sdi_dat_o`         | 1-bit serial data output
+|                         | `sdi_dat_i`         | 1-bit serial data input
+|                         | `sdi_csn_i`         | 1-bit chip-select input (low-active)
+| Configuration generics: | `IO_SDI_EN`         | Implement SDI controller when `true`
+|                         | `IO_SDI_FIFO`       | Data FIFO size, has to be a power of two, min 1
+| CPU interrupts:         | fast IRQ channel 11 | Configurable SDI interrupt (see <<_processor_interrupts>>)
+|=======================
+
+**Key Features**
+
+* SPI-compatible device-side interface
+* Supports both clock polarities with CPHA=0
+* Configurable RX/TX FIFO depth
+* Interrupt based on FIFO status
+
+
+**Overview**
+
+The SDI module provides a **device-side** SPI-compatible interface. The external host generates the serial clock
+and controls chip-select. The CTRL register configures the module and reports its status. Optional RX and TX FIFOs
+can be configured via the `IO_SDI_FIFO` generic. Reading or writing the DATA register accesses the RX or TX FIFO,
+respectively.
+
+.Device-Mode Only
+[NOTE]
+The NEORV32 SDI module only supports _device mode_. A _host-mode_ device is also available via the
+ <<_serial_peripheral_interface_controller_spi>>.
+
+
+**Theory of Operation**
+
+Receiver (RX) and transceiver (TX) are enabled individually by the `SDI_CTRL_RX_EN` and `SDI_CTRL_TX_EN`
+control register bits. The serial engine is enabled if either bit is set. Clearing the `SDI_CTRL_RX_EN` will
+reset the RX FIFO; received data will be discarded and no RX interrupt condition can trigger. Clearing the
+`SDI_CTRL_TX_EN` will reset the TX FIFO; zero-bytes will be received by the host and no TX interrupt
+condition can trigger.
+
+Data is transferred in byte quantities with MSB-first. When the chip-select line (`sdi_csn_i`) is active (= low),
+the serial engine pops a byte from the TX FIFO at the start of each transfer. If the TX FIFO is empty or if
+the transmitter is disabled, zero is transmitted. A complete received byte is pushed to the RX FIFO if the receiver
+is enabled.
+
+Note that `sdi_dat_o` is always actively driven by the SDI module. If several devices are connected to the same serial
+bus a tri-state driver (controlled by the chip-enable line) might be needed on top level.
+
+De-asserting the chip-select line before a byte completes aborts reception, but the TX byte has already been popped.
+While chip-select remains active, the next byte transfer starts after the preceding byte completes. `SDI_CTRL_CS_EN`
+reports the current chip-select state.
+
+
+**SDI Clocking**
+
+The SDI module supports both SPI clock polarity modes ("CPOL"), but only "CPHA=0"-clock-phase is supported yet,
+All SDI operations are clocked by the external `sdi_clk_i` signal. This signal is synchronized to the processor's
+and must **not exceed 1/4 of the processor's main clock**.
+
+
+**SDI Interrupt**
+
+The SDI module provides a single interrupt. The actual trigger conditions is selected by the  `SDI_CTRL_IRQ_SEL`
+bits. The interrupt is level-sensitive: it remains asserted while the selected condition matches. The CPU interrupt
+is gated by the according RX or TX enable bits. An interrupt handler must remove the condition or disable the
+corresponding interrupt configuration to prevent repeated interrupts.
+
+.SDI Interrupt Trigger Select (and provided bit field C-macros)
+[cols="^1,^6,^6"]
+[options="header",grid="all"]
+|=======================
+| Value | C MAcro | Description
+| `00` | `SDI_IRQ_RX_AVAIL` | Interrupt if RX FIFO not empty (data available)
+| `01` | `SDI_IRQ_RX_HALF`  | Interrupt if RX FIFO at least half full
+| `10` | `SDI_IRQ_TX_EMPTY` | Interrupt if TX FIFO empty
+| `11` | `SDI_IRQ_TX_NHALF` | Interrupt if TX FIFO less than half full
+|=======================
+
+
+**Register Map**
+
+.SDI register map (`struct NEORV32_SDI`)
+[cols="<2,<1,<4,^1,<7"]
+[options="header",grid="all"]
+|=======================
+| Address | Name [C] | Bit(s), Name [C] | R/W | Function
+.15+<| `0xfff70000` .15+<| `CTRL` <|`0`     `SDI_CTRL_RX_EN`                      ^| r/w <| Enable receiver
+                                  <|`1`     `SDI_CTRL_TX_EN`                      ^| r/w <| Enable transmitter
+                                  <|`3:2`   `SDI_CTRL_IRQ_SEL1:SDI_CTRL_IRQ_SEL0` ^| r/w <| Interrupt trigger select
+                                  <|`15:4`  -                                     ^| r/- <| _reserved_, read as zero
+                                  <|`16`    `SDI_CTRL_RX_EMPTY`                   ^| r/- <| RX FIFO empty
+                                  <|`17`    `SDI_CTRL_RX_HALF`                    ^| r/- <| RX FIFO at least half full
+                                  <|`18`    `SDI_CTRL_RX_FULL`                    ^| r/- <| RX FIFO full
+                                  <|`19`    `SDI_CTRL_RX_OVER`                    ^| r/- <| RX FIFO overflow, cleared when RX space available
+                                  <|`20`    `SDI_CTRL_TX_EMPTY`                   ^| r/- <| TX FIFO empty
+                                  <|`21`    `SDI_CTRL_TX_HALF`                    ^| r/- <| TX FIFO at least half full
+                                  <|`22`    `SDI_CTRL_TX_FULL`                    ^| r/- <| TX FIFO full
+                                  <|`23`    `SDI_CTRL_TX_UNDER`                   ^| r/- <| TX FIFO underflow, cleared when new TX data available
+                                  <|`26:24`  -                                    ^| r/- <| _reserved_, read as zero
+                                  <|`27`    `SDI_CTRL_CS_ACTIVE`                  ^| r/- <| Chip-select is active when set
+                                  <|`31:28` `SDI_CTRL_FIFO3:SDI_CTRL_FIFO0`       ^| r/- <| FIFO depth; log2(`IO_SDI_FIFO`)
+.2+<| `0xfff70004` .2+<| `DATA` <|`7:0`    ^| r/w <| receive/transmit data (FIFO); reads zero if no RX data available
+                                <|`31:8` - ^| r/- <| _reserved_, read as zero
+|=======================

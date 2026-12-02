@@ -1,0 +1,157 @@
+<<<
+:sectnums:
+==== Serial Peripheral Interface Controller (SPI)
+
+[cols="<3,<3,<4"]
+[grid="none"]
+|=======================
+| Hardware source files:  | neorv32_spi.vhd    |
+| Software driver files:  | neorv32_spi.c      | link:https://stnolting.github.io/neorv32/sw/neorv32__spi_8c.html[Online software reference (Doxygen)]
+|                         | neorv32_spi.h      | link:https://stnolting.github.io/neorv32/sw/neorv32__spi_8h.html[Online software reference (Doxygen)]
+| Top entity ports:       | `spi_clk_o`        | 1-bit serial clock output
+|                         | `spi_dat_o`        | 1-bit serial data output
+|                         | `spi_dat_i`        | 1-bit serial data input
+|                         | `spi_csn_o`        | 8-bit dedicated chip select outputs (low-active, one-hot)
+| Configuration generics: | `IO_SPI_EN`        | Implement SPI controller when `true`
+|                         | `IO_SPI_FIFO`      | FIFO depth, has to be a power of two, min 1
+| CPU interrupts:         | fast IRQ channel 6 | Configurable SPI interrupt (see <<_processor_interrupts>>)
+|=======================
+
+**Key Features**
+
+* SPI-compatible host controller
+* Four programmable clock modes (via clock phase and clock polarity)
+* Programmable clock prescaler and divider
+* 8 dedicated chip-select lines
+* Configurable RX and TX FIFOs
+
+
+**Overview**
+
+The SPI module is a **host-mode** controller for byte-wide, MSB-first transfers. It supports all four standard SPI
+clock modes and provides eight low-active chip-select lines. Optional receive/transmit FIFOs can be configured
+via the `IO_SPI_FIFO` generic to support programming of complete SPI transmissions without CPU interaction.
+
+.Host-Mode Only
+[NOTE]
+For SPI device-mode operations, see the <<_serial_data_interface_controller_sdi>>.
+
+
+**Theory of Operation**
+
+The SPI module provides two memory-mapped register: A control register`CTRL`) to configure the module and to check
+it's status and a data and command register (`DCMD`) for issuing transfer commands and for accessing RX and TX data.
+The `DCMD` register transparently accesses the TX FIFO on writes and the RX FIFO on reads.
+
+The SPI module is enabled by setting the `SPI_CTRL_EN` bit. Clearing this bit resets the entire module, clears
+the RX/TX FIFO and terminates any transfer being in process.
+
+The actual SPI data transfers as well as control of the chip-select lines are handled by the module's `DCMD`
+register. Written commands are handled in-order.
+
+.List of Supported SPI Controller Operations
+[cols="<4,<5"]
+[options="header",grid="all"]
+|=======================
+| Data written to `DCMD` / TX FIFO (C-macro) | Description
+| `00-----ccc` (`SPI_DCMD_CS_DIS`) | Enable chip-select line `ccc` (0..7)
+| `01--------` (`SPI_DCMD_CS_EN`)  | Disable active chip-select line
+| `10dddddddd` (`SPI_DCMD_TX`)     | Send data byte (`dddddddd`); discard received data byte
+| `11dddddddd` (`SPI_DCMD_RTX`)    | Send data byte (`dddddddd`) and push received byte to RX FIFO
+|=======================
+
+As all SPI operations are controlled via the FIFOs, entire SPI sequences (chip-enable, data transmissions,
+chip-disable) can be _programmed_ and executed independently of the CPU.
+
+.Active Chip-Select Line
+[TIP]
+The currently enabled chip-select can be determined via the
+`SPI_CTRL_CS_EN` and `SPI_CTRL_CS_SEL` control register flags.
+
+
+**Clock Configuration**
+
+The SPI module supports all standard SPI clock modes (0, 1, 2, 3), which are configured via the
+`SPI_CTRL_CPHA` (clock phase) and `SPI_CTRL_CPOL` (clock polarity) control register bits.
+
+.SPI Clock Modes
+[wavedrom, format="png", align="center"]
+----
+{signal: [
+  [
+    "SCK",
+    {name: 'CPOL=0', wave: 'l.hlhlhlhlhlhlhlhl.'},
+    {name: 'CPOL=1', wave: 'h.lhlhlhlhlhlhlhlh.'},
+  ],
+  {},
+  [
+    "CPHA=0",
+    {name: 'Host in',  wave: 'x2.3.4.5.6.7.8.9.x.', data: ['1', '2', '3', '4', '5', '6', '7', '8']},
+    {name: 'Host out', wave: 'x2.3.4.5.6.7.8.9.x.', data: ['1', '2', '3', '4', '5', '6', '7', '8']},
+  ],
+  {},
+  [
+    "CPHA=1",
+    {name: 'Host in',  wave: 'x.2.3.4.5.6.7.8.9.x', data: ['1', '2', '3', '4', '5', '6', '7', '8']},
+    {name: 'Host out', wave: 'x.2.3.4.5.6.7.8.9.x', data: ['1', '2', '3', '4', '5', '6', '7', '8']},
+  ]
+],
+ edge: ['ab', 'a~>c', 'c~>d', 'd~>e', 'fg', 'hi', 'h~>j', 'j~>k', 'k~>l', 'mn']
+}
+----
+
+The SPI clock frequency (`spi_clk_o`) is programmed by the 3-bit `SPI_CTRL_PRSCx` clock prescaler for a
+coarse clock selection and a 4-bit clock divider `SPI_CTRL_CDIVx` for a fine clock configuration. The
+following clock prescalers (`SPI_CTRL_PRSCx`) are available:
+
+.SPI prescaler configuration
+[cols="<4,^1,^1,^1,^1,^1,^1,^1,^1"]
+[options="header",grid="rows"]
+|=======================
+| **`SPI_CTRL_PRSC[2:0]`**    | `0b000` | `0b001` | `0b010` | `0b011` | `0b100` | `0b101` | `0b110` | `0b111`
+| Resulting `clock_prescaler` |       2 |       4 |       8 |      64 |     128 |    1024 |    2048 |    4096
+|=======================
+
+Based on the programmed clock configuration, the actual SPI clock frequency f~SPI~ is derived
+from the processor's main clock f~main~ according to the following equation:
+
+****
+_**f~SPI~**_ = _f~main~[Hz]_ / (2 * `clock_prescaler` * (1 + `SPI_CTRL_CDIVx`))
+****
+
+Hence, the maximum SPI clock is f~main~ / 4 and the lowest SPI clock is f~main~ / (4096*16).
+The SPI clock is always symmetric having a duty cycle of exactly 50%.
+
+
+**SPI Interrupt**
+
+The SPI module provides a single interrupt that gets triggered when the programmed SPI sequence
+has completed (i.e. the TX FIFO is empty **and** the serial bus engine is idle).
+
+
+**Register Map**
+
+.SPI register map (`struct NEORV32_SPI`)
+[cols="<2,<1,<4,^1,<7"]
+[options="header",grid="all"]
+|=======================
+| Address | Name [C] | Bit(s), Name [C] | R/W | Function
+.14+<| `0xfff80000` .14+<| `CTRL` <|`0`     `SPI_CTRL_EN`                         ^| r/w <| Module enable; reset module and clear FIFOs when `0`
+                                  <|`1`     `SPI_CTRL_CPHA`                       ^| r/w <| SPI clock phase
+                                  <|`2`     `SPI_CTRL_CPOL`                       ^| r/w <| SPI clock polarity
+                                  <|`5:3`   `SPI_CTRL_PRSC2 : SPI_CTRL_PRSC0`     ^| r/w <| 3-bit clock prescaler select
+                                  <|`9:6`   `SPI_CTRL_CDIV3 : SPI_CTRL_CDIV0`     ^| r/w <| 4-bit clock divider for fine-tuning
+                                  <|`15:10` -                                     ^| r/- <| _reserved_, read as zero
+                                  <|`16`    `SPI_CTRL_RX_AVAIL`                   ^| r/- <| RX FIFO data available (RX FIFO not empty)
+                                  <|`17`    `SPI_CTRL_TX_EMPTY`                   ^| r/- <| TX FIFO empty
+                                  <|`18`    `SPI_CTRL_TX_FULL`                    ^| r/- <| TX FIFO full
+                                  <|`19`    `SPI_CTRL_TX_BUSY`                    ^| r/- <| TX FIFO not empty or serial engine busy
+                                  <|`23:19` -                                     ^| r/- <| _reserved_, read as zero
+                                  <|`24`    `SPI_CTRL_CS_EN`                      ^| r/- <| Active chip-select
+                                  <|`27:25` `SPI_CTRL_CS_SEL2 : SPI_CTRL_CS_SEL0` ^| r/- <| Active chip-select line bit
+                                  <|`31:28` `SPI_CTRL_FIFO3 : SPI_CTRL_FIFO0`     ^| r/- <| FIFO depth; log2(`IO_SPI_FIFO`)
+.4+<| `0xfff80004` .2+<| `DCMD` (write) <|`9:0`  ^| -/w <| TX command/data (TX FIFO access)
+                                        <|`31:9` ^| -/w <| _reserved_, write have no effect
+                   .2+<| `DCMD` (read)  <|`7:0`  ^| r/- <| RX data byte (RX FIFO access); reads zero if no RX data available
+                                        <|`31:8` ^| r/- <| _reserved_, read as zero
+|=======================
