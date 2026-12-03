@@ -1,20 +1,24 @@
-# NEORV32 外部事件时间戳采集与中断通知系统
+# NEORV32 外部事件时间戳 FIFO
 
-为处理器外设设计事件采集通路，在检测到输入上升沿时记录时间戳，由软件经寄存器接口读取。突发事件可排队，队满时仍保留丢失计数，便于软件判断采集记录是否完整。
+控制程序来不及逐次响应外部脉冲时，需要保留事件到达的先后顺序，也需要知道漏了多少次。本设计为 NEORV32 的自定义功能子系统（CFS）提供 VHDL 实现 `event_fifo`。在时钟上升沿检测到同域输入 `cfs_in_i(0)` 从低变高时，硬件把复位以来的 32 位周期计数写入四项 FIFO。持续为高只记一次，两个事件之间至少要采到一次低电平。
 
-## 仿真事件队列写满后的读写
+## 软件如何取走时间戳
 
-运行环境为 GHDL（VHDL-2008）。
+| CFS 字节偏移 | 32 位寄存器访问 |
+| --- | --- |
+| `0x00` | 读低 3 位得到当前待读项数，范围为 0 至 4 |
+| `0x04` | 读出并弹出最早的时间戳，空队列读回零 |
+| `0x08` | 读丢失数，计数到 `0xFFFFFFFF` 后饱和 |
+| `0x0C` | 整字写 bit 0 控制中断使能，bit 1 写 1 清丢失数 |
+
+软件可先查待读项数再弹出，因为零本身也是有效时间戳。中断使能后，只要有待取事件，`irq_o` 就保持高电平。队列满时丢弃新事件并累计丢失数，但若同一拍恰好弹出队首，便可将这个槽位交给新事件。
+
+## 仿真一次满队列读写
+
+从仓库根目录运行，需要支持 VHDL-2008 的 GHDL 和 sh。
 
 ```sh
-cd project-extensions/riscv-event-capture
-sh run.sh
+sh project-extensions/riscv-event-capture/run.sh
 ```
 
-GHDL 接口仿真中，前四个事件填满队列，第五个被丢弃，丢失数增至 1。随后同拍读写既返回首项又收下新事件，余下四项按序读出后中断撤销。
-
-## 实现与文档
-
-- [查看核心源码 · cfs_event_fifo.vhd](project-extensions/riscv-event-capture/cfs_event_fifo.vhd)
-- [处理器和片上外设](rtl) · [软件工具链与示例](sw) · [仿真](sim)
-- [接口、输入格式与示例](project-extensions/riscv-event-capture/IMPLEMENTATION.md) · [NEORV32 工程文档](README.upstream.md)
+测试台代替 CPU 驱动 NEORV32 的真实 CFS 请求和应答端口。前四个事件填满队列，第五个令丢失数升为 1。同拍读写返回原队首，队列仍有四项，丢失数保持 1。按序读空后中断撤销。仿真通过时打印 `PASS: CFS register handshake, FIFO order, IRQ, overflow and reset`。该回归覆盖外设总线接口。接入整机时还需选择此 CFS 实现，并为来自异步引脚的信号配置同步电路。
