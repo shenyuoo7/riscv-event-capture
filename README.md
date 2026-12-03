@@ -17,8 +17,4 @@ GHDL 接口仿真中，前四个事件填满队列，第五个被丢弃，丢失
 
 - [查看核心源码 · cfs_event_fifo.vhd](project-extensions/riscv-event-capture/cfs_event_fifo.vhd)
 - [处理器和片上外设](rtl) · [软件工具链与示例](sw) · [仿真](sim)
-- [接口、输入格式与示例](project-extensions/riscv-event-capture/IMPLEMENTATION.md)
-
-## 开源组件与许可
-
-NEORV32 提供RISC-V 处理器与自定义外设接口。 [NEORV32 固定版本](https://github.com/stnolting/neorv32/tree/cae866608c89e65bb417379e63b53f12b842d3a3) · [构建文档](README.upstream.md) · [许可说明](LICENSE)
+- [接口、输入格式与示例](project-extensions/riscv-event-capture/IMPLEMENTATION.md) · [NEORV32 工程文档](README.upstream.md)
